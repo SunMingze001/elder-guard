@@ -1,0 +1,79 @@
+<view class="screen {{large?'large':''}} {{tabs.length?'with-tabs':''}}">
+ <view class="lead {{tiles.length || path==='auth/login'?'':'compact'}}">
+  <view class="lead-copy">
+   <view class="brand">{{roleName||'居家安全监护'}}</view>
+   <view class="title">{{heading||title}}</view>
+   <view wx:if="{{intro}}" class="intro">{{intro}}</view>
+  </view>
+  <image class="brand-icon" src="/components/icons/brand.svg" mode="aspectFit" aria-hidden="true"/>
+ </view>
+ <block wx:if="{{sos}}">
+  <button class="btn sos" bindtap="help" disabled="{{busy}}" aria-label="{{pending?'核对上次求助':'立即为'+targetName+'求助'}}">
+   <view class="sos-line"><image class="alarm" src="/components/icons/alarm.svg"/><text class="big">{{pending?'核对上次求助':'SOS 一键求助'}}</text></view>
+   <text class="tiny">{{pending?'尚未确认送达，点此查询原单':'点击立即为'+targetName+'求助'}}</text>
+  </button>
+ </block>
+ <view wx:if="{{notice}}" class="notice">{{notice}}</view>
+ <button wx:if="{{phone && path!=='auth/login'}}" class="btn phone" bindtap="phone"><image class="phone-icon" src="/components/icons/phone.svg"/>紧急情况请拨打 120</button>
+ <view wx:if="{{loading}}" aria-label="加载中"><view class="skeleton"></view><view class="skeleton"></view></view>
+ <view wx:elif="{{error}}" class="card"><view class="danger">{{error}}</view><button class="btn submit primary" bindtap="reload">重新加载</button></view>
+ <block wx:else>
+  <view class="grid" wx:if="{{tiles.length}}">
+   <button class="btn tile" wx:for="{{tiles}}" wx:key="label" data-id="{{item.id}}" bindtap="act">
+    <view class="icon-box tone{{index%4}}"><image class="tile-icon" src="/components/icons/{{item.icon}}.svg" aria-hidden="true"/></view>
+    <text>{{item.label}}</text>
+   </button>
+  </view>
+  <view wx:for="{{context}}" wx:key="key" class="card">
+   <view class="headline {{item.danger?'danger':'safe'}}">{{item.title}}</view>
+   <view wx:for="{{item.lines}}" wx:key="*this" wx:for-item="line" class="line">{{line}}</view>
+   <image wx:if="{{item.url}}" class="photo" src="{{item.url}}" mode="widthFix"/>
+   <view wx:if="{{item.actions.length}}" class="actions">
+    <button wx:for="{{item.actions}}" wx:for-item="action" wx:key="id" data-id="{{action.id}}" class="btn choice {{action.style}}" bindtap="act" disabled="{{busy}}">{{action.label}}</button>
+   </view>
+  </view>
+  <view class="actions" wx:if="{{buttons.length && path!=='auth/login'}}">
+   <button wx:for="{{buttons}}" wx:key="id" bindtap="act" data-id="{{item.id}}" class="btn choice {{item.style}}" disabled="{{busy}}">{{item.label}}</button>
+  </view>
+  <view wx:if="{{fields.length}}" class="form">
+   <view class="headline">{{formTitle}}</view>
+   <block wx:for="{{fields}}" wx:key="key">
+    <block wx:if="{{(item.key!=='valueAux'||values.metric==='BP') && (item.key!=='outcome'||values.type==='resolve') && (item.key!=='workerId'||values.op!=='cancel')}}">
+     <label class="field" for="{{item.key}}">{{item.key==='valueMain'?(values.metric==='BP'?'收缩压 mmHg':values.metric==='TEMP'?'体温 ℃':'血糖 mmol/L'):item.label}}</label>
+     <picker wx:if="{{item.options}}" range="{{item.options}}" range-key="label" value="{{item.selected||0}}" data-key="{{item.key}}" bindchange="pick"><view class="selector">{{labels[item.key]||'请选择'}}<text class="arrow">⌄</text></view></picker>
+     <picker wx:elif="{{item.type==='date'||item.type==='time'}}" mode="{{item.type}}" value="{{values[item.key]}}" data-key="{{item.key}}" bindchange="input"><view class="selector">{{values[item.key]||'请选择'}}<text class="arrow">⌄</text></view></picker>
+     <textarea wx:elif="{{item.type==='textarea'}}" class="control area" id="{{item.key}}" value="{{values[item.key]}}" maxlength="1000" data-key="{{item.key}}" bindinput="input" aria-label="{{item.label}}"/>
+     <input wx:else class="control" id="{{item.key}}" type="{{item.type==='digit'?'digit':'text'}}" password="{{item.type==='password'}}" maxlength="300" value="{{values[item.key]}}" data-key="{{item.key}}" bindinput="input" aria-label="{{item.label}}"/>
+     <view wx:if="{{path==='auth/login' && item.key==='password'}}" class="muted">{{values.password.length?'已输入 '+values.password.length+' 位，':''}}密码区分大小写</view>
+    </block>
+   </block>
+   <block wx:if="{{photoAction && values.type==='resolve'}}">
+    <button class="btn sub submit" bindtap="act" data-id="{{photoAction.id}}">选择照片</button>
+    <view class="muted">可选，最多三张，每张不超过 5 MiB</view>
+   </block>
+   <button class="btn primary submit" loading="{{busy}}" disabled="{{busy}}" bindtap="submit">{{submitText}}</button>
+  </view>
+  <block wx:if="{{path==='auth/login'}}">
+   <view class="actions"><button wx:for="{{buttons}}" wx:key="id" bindtap="act" data-id="{{item.id}}" class="btn choice sub">{{item.label}}</button></view>
+   <button class="btn phone" bindtap="phone"><image class="phone-icon" src="/components/icons/phone.svg"/>紧急情况请拨打 120</button>
+  </block>
+  <view wx:if="{{chart}}" class="panel"><view class="headline">{{chart}}</view><canvas class="chart" type="2d" id="plot" aria-label="{{chart}}"></canvas></view>
+  <view wx:if="{{section}}" class="section">{{section}}</view>
+  <view wx:if="{{empty}}" class="card muted">{{empty}}</view>
+  <view wx:for="{{cards}}" wx:key="key" class="card">
+   <view class="headline {{item.danger?'danger':'safe'}}">{{item.title}}</view>
+   <view wx:for="{{item.lines}}" wx:key="*this" wx:for-item="line" class="line">{{line}}</view>
+   <image wx:if="{{item.url}}" class="photo" src="{{item.url}}" mode="widthFix"/>
+   <view wx:if="{{item.actions.length}}" class="actions">
+    <button wx:for="{{item.actions}}" wx:for-item="action" wx:key="id" data-id="{{action.id}}" class="btn choice {{action.style}}" bindtap="act" disabled="{{busy}}">{{action.label}}</button>
+   </view>
+  </view>
+  <view wx:if="{{pages>1}}" class="actions pager"><button class="btn sub choice" disabled="{{pageNum<=1 || busy}}" bindtap="prev">上一页</button><text>{{pageNum}} / {{pages}}</text><button class="btn sub choice" disabled="{{pageNum>=pages || busy}}" bindtap="next">下一页</button></view>
+ </block>
+ <view class="tabs" wx:if="{{tabs.length}}">
+  <button wx:for="{{tabs}}" wx:key="path" class="btn tab {{item.path===path?'on':''}}" data-path="{{item.path}}" bindtap="tab" aria-label="{{item.msg&&unread?item.label+'，'+unread+'条未读':item.label}}">
+   <view class="nav-icon"><image class="nav-img" src="/components/icons/{{item.icon}}-{{item.path===path?'on':'off'}}.svg" aria-hidden="true"/><text wx:if="{{item.msg&&unread}}" class="badge">{{unread>99?'99+':unread}}</text></view>
+   <text>{{item.label}}</text>
+  </button>
+ </view>
+</view>

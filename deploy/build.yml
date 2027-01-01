@@ -1,0 +1,13 @@
+services:
+  maven:
+    image: docker.io/library/maven:3.9.11-eclipse-temurin-17
+    environment:
+      MAVEN_MIRROR_URL: ${MAVEN_MIRROR_URL:-https://repo.maven.apache.org/maven2}
+    volumes:
+      - ../server:/work
+      - maven_cache:/root/.m2
+    working_dir: /work
+    entrypoint: ["mvn","-B","-ntp","-s","settings.xml"]
+volumes:
+  maven_cache:
+    name: guard_m2

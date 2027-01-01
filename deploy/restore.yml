@@ -1,0 +1,7 @@
+services:
+  mysql:
+    volumes:
+      - ./deploy/empty.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./deploy/empty.sh:/docker-entrypoint-initdb.d/02-data.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL","MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -u$$MYSQL_USER -D$$MYSQL_DATABASE -Nse 'SELECT 1' | grep -q 1"]

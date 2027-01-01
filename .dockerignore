@@ -1,0 +1,12 @@
+.env*
+**/target
+.git
+backups
+data
+.local
+*.pem
+*.key
+release
+miniprogram/project.config.json
+miniprogram/project.private.config.json
+miniprogram/config/local

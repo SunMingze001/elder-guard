@@ -1,0 +1,6 @@
+page {
+  background: #f3f7f6;
+  color: #183336;
+  font-size: 18px;
+  font-family: system-ui, sans-serif;
+}

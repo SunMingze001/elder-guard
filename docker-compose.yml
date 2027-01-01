@@ -1,0 +1,226 @@
+name: elderguard
+x-db: &db
+  MYSQL_DATABASE: ${MYSQL_DATABASE:?}
+  MYSQL_USER: ${MYSQL_USER:?}
+  MYSQL_PASSWORD: ${MYSQL_PASSWORD:?}
+  TZ: ${TZ:-Asia/Shanghai}
+x-auth: &auth
+  <<: *db
+  MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+x-probe: &probe
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 120s
+x-java: &tools
+  image: ${REGISTRY:-docker.io}/library/maven:3.9.11-eclipse-temurin-17
+  profiles: [tools]
+  working_dir: /src
+  volumes:
+    # 避免在只读父挂载内创建 target，干净检出也能运行 Maven 测试。
+    - ./server/src:/src/src:ro
+    - ./server/pom.xml:/src/pom.xml:ro
+    - ./server/settings.xml:/src/settings.xml:ro
+    - test_output:/src/target
+    - test_secrets:/run/guard-tests:ro
+    - maven_cache:/root/.m2
+  environment:
+    MAVEN_MIRROR_URL: ${MAVEN_MIRROR_URL:?}
+    TZ: ${TZ}
+    API_BASE_URL: http://api:8080/api/v1
+  entrypoint: ["mvn","-ntp","-B","-s","settings.xml"]
+services:
+  mysql:
+    image: ${REGISTRY:-docker.io}/library/mysql:8.0.45
+    restart: unless-stopped
+    environment:
+      <<: *auth
+    command: ["--character-set-server=utf8mb4","--collation-server=utf8mb4_0900_ai_ci","--default-time-zone=+08:00"]
+    volumes:
+      - mysql_data:/var/lib/mysql
+      # 仅隔离测试项目使用的内存卷，数据库容器只读挂载以维持测试期间的生命周期。
+      - test_secrets:/run/guard-tests:ro
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+      - ./database/data.sql:/seed/data.sql:ro
+      - ./deploy/init.sh:/docker-entrypoint-initdb.d/02-data.sh:ro
+    healthcheck:
+      <<: *probe
+      test: ["CMD-SHELL","MYSQL_PWD=$$MYSQL_PASSWORD mysql -h127.0.0.1 -u$$MYSQL_USER -D$$MYSQL_DATABASE -Nse 'select count(*) from schema_migration' | grep -q '^[1-9]'"]
+  redis:
+    image: ${REGISTRY:-docker.io}/library/redis:7.4.7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      TZ: ${TZ}
+    volumes: ["redis_data:/data"]
+    entrypoint: ["/bin/sh","/start-redis.sh"]
+    configs:
+      - source: redis_script
+        target: /start-redis.sh
+    healthcheck:
+      <<: *probe
+      test: ["CMD-SHELL","REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
+  api:
+    image: localhost/elder-guard/api:1.1.0
+    pull_policy: never
+    build:
+      context: ./server
+      args:
+        REGISTRY: ${REGISTRY:-docker.io}
+        MAVEN_MIRROR_URL: ${MAVEN_MIRROR_URL:?}
+    restart: unless-stopped
+    environment:
+      <<: *db
+      DB_HOST: ${DB_HOST}
+      DB_PORT: ${DB_PORT}
+      REDIS_HOST: ${REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      WX_MODE: ${WX_MODE:-mock}
+      WX_APP_ID: ${WX_APP_ID:-}
+      WX_APP_SECRET: ${WX_APP_SECRET:-}
+    depends_on: &wait
+      mysql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    ports: ["127.0.0.1:${API_PORT:-18080}:8080"]
+    volumes: ["uploads:/srv/uploads"]
+    healthcheck:
+      <<: *probe
+      test: ["CMD","java","Probe"]
+  # 仅手动启用。默认不在任何物理网卡发布业务服务。
+  preview:
+    image: ${REGISTRY:-docker.io}/library/node:22.20.0-alpine3.22
+    profiles: [mobile]
+    environment:
+      PREVIEW_IP: ${PREVIEW_IP:-127.0.0.1}
+      PREVIEW_PORT: ${PREVIEW_PORT:-18086}
+      TZ: ${TZ}
+    ports: ["${PREVIEW_IP:-127.0.0.1}:${PREVIEW_PORT:-18086}:8086"]
+    volumes:
+      - ./deploy/preview.cjs:/preview.cjs:ro
+      - ./miniprogram/config/local:/local
+    depends_on:
+      api: {condition: service_healthy}
+    command: ["node","/preview.cjs"]
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:8086/ping').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+  test:
+    <<: *tools
+    depends_on: *wait
+    command: ["test"]
+  smoke:
+    <<: *tools
+    depends_on:
+      api: {condition: service_healthy}
+    command: ["test","-Dtest=SmokeIT"]
+  ui-test:
+    image: ${REGISTRY:-docker.io}/library/node:22.20.0-alpine3.22
+    profiles: [tools]
+    working_dir: /app
+    volumes:
+      - ./miniprogram:/app:ro
+      - ./deploy/ui-test.cjs:/test.cjs:ro
+      - ./deploy/flow.cjs:/flow.cjs:ro
+      - test_secrets:/run/guard-tests:ro
+    environment:
+      RUN_PROJECT: ${COMPOSE_PROJECT_NAME}
+      TZ: ${TZ}
+    depends_on:
+      api: {condition: service_healthy}
+    command: ["node","/test.cjs"]
+  credentials:
+    profiles: [tools]
+    image: ${REGISTRY:-docker.io}/library/mysql:8.0.45
+    environment:
+      MYSQL_USER: ${MYSQL_USER:?}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:?}
+      RUN_PROJECT: ${COMPOSE_PROJECT_NAME}
+    volumes:
+      - ./deploy/credentials.sh:/credentials.sh:ro
+      - test_secrets:/run/guard-tests
+    entrypoint: ["bash","/credentials.sh"]
+    command: ["status"]
+    logging: {driver: none}
+    depends_on:
+      mysql: {condition: service_healthy}
+  db-backup: &dbtool
+    profiles: [tools]
+    image: ${REGISTRY:-docker.io}/library/mysql:8.0.45
+    environment:
+      <<: *auth
+      BACKUP_ID: ${BACKUP_ID:-manual}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backup
+      - ./deploy/ops.sh:/ops.sh:ro
+      - ./database/migrations:/migrations:ro
+    entrypoint: ["bash","/ops.sh"]
+    command: ["db-backup"]
+    depends_on:
+      mysql: {condition: service_healthy}
+  db-restore:
+    <<: *dbtool
+    command: ["db-restore"]
+  migrate:
+    <<: *dbtool
+    command: ["migrate"]
+  redis-backup: &rtool
+    profiles: [tools]
+    image: ${REGISTRY:-docker.io}/library/redis:7.4.7-alpine
+    environment:
+      BACKUP_ID: ${BACKUP_ID:-manual}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?}
+      TZ: ${TZ}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backup
+      - ./deploy/ops.sh:/ops.sh:ro
+    entrypoint: ["/bin/sh","/ops.sh"]
+    command: ["redis-backup"]
+    depends_on:
+      redis: {condition: service_healthy}
+  redis-restore:
+    <<: *rtool
+    command: ["redis-restore"]
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backup:ro
+      - ./deploy/ops.sh:/ops.sh:ro
+      - redis_data:/data
+  media-backup: &mtool
+    profiles: [tools]
+    image: ${REGISTRY:-docker.io}/library/eclipse-temurin:17.0.18_8-jre-jammy
+    environment:
+      BACKUP_ID: ${BACKUP_ID:-manual}
+      TZ: ${TZ}
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backup
+      - ./deploy/ops.sh:/ops.sh:ro
+      - uploads:/media
+    entrypoint: ["/bin/sh","/ops.sh"]
+    command: ["media-backup"]
+  media-restore:
+    <<: *mtool
+    command: ["media-restore"]
+configs:
+  redis_script:
+    file: ./deploy/redis.sh
+networks:
+  default:
+    driver: bridge
+    name: ${COMPOSE_PROJECT_NAME}_guard_net
+volumes:
+  mysql_data:
+  redis_data:
+  uploads:
+  maven_cache:
+    name: guard_m2
+  test_output:
+  test_secrets:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,mode=0700,nosuid,nodev,noexec"

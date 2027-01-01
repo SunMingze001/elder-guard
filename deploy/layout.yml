@@ -1,0 +1,11 @@
+services:
+  layouts:
+    build:
+      context: .
+      dockerfile: layout.Dockerfile
+    image: localhost/elder-guard/layout-test:1.0.0
+    network_mode: none
+    volumes:
+      - ../miniprogram:/app:ro
+      - ./layout.cjs:/qa/layout.cjs:ro
+      - ../.local/layouts:/reports

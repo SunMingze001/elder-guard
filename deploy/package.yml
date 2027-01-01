@@ -1,0 +1,33 @@
+services:
+  privacy:
+    image: docker.io/library/maven:3.9.11-eclipse-temurin-17
+    network_mode: none
+    working_dir: /source
+    volumes: ["../:/source:ro"]
+    command: ["bash", "deploy/privacy.sh"]
+  source:
+    image: docker.io/library/maven:3.9.11-eclipse-temurin-17
+    working_dir: /source
+    network_mode: none
+    volumes:
+      - ../:/source:ro
+      - ../release:/out
+    command:
+      - bash
+      - -ec
+      - |
+        set -o pipefail
+        mkdir /tmp/public
+        bash deploy/privacy.sh --export /tmp/public
+        test -f /tmp/public/.env.example && test -f /tmp/public/.env.test.example || exit 1
+        for required in docker-compose.yml guard.cmd guard.sh database/schema.sql database/data.sql deploy/init.sh server/Dockerfile miniprogram/app.js; do test -f /tmp/public/$$required; done
+        jar --create --file /tmp/source.zip --no-manifest -C /tmp/public .
+        bash deploy/privacy.sh /tmp/public
+        cp /tmp/source.zip /out/elder-guard-v1.1-source.zip
+        cd /out
+        jar tf elder-guard-v1.1-source.zip > /tmp/entries
+        if grep -Eq '(^|/)(\.env|\.env\.test|backups|target|\.git|project.private.config.json)(/|$$)' /tmp/entries; then exit 1; fi
+        grep -c 'pages/.*/.*\.wxml' /tmp/entries
+        grep -c '\.java$$' /tmp/entries
+        sha256sum elder-guard-v1.1-source.zip > SHA256SUMS
+        sha256sum -c SHA256SUMS
